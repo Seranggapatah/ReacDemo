@@ -26,12 +26,16 @@ import {
   useViewModelInstance,
 } from '@rive-app/react-native';
 
+/** >1 memperbesar / zoom tampilan Rive di dalam stage (stage pakai overflow hidden). */
+const RIVE_VIEW_SCALE = 1.18;
+
 /** Nama artboard di Rive Editor (Hierarchy, ikon artboard) — harus sama persis, termasuk huruf besar/kecil. */
 const ARTBOARD_NAME = 'Main2';
 
 const STATE_MACHINE_NAME = 'State Machine 1';
 
 const NUMBER_INPUT_VM_PATH = 'InputValueTreeHere';
+const TREE_NUMBER_VM_PATH = 'tree';
 
 const TEXT_DIRECTION_VM_PATH = 'textDirection';
 const TEXT_SIZE_VM_PATH = 'textSize';
@@ -80,7 +84,7 @@ function VmTriggerButton({ path, label, disabled, viewModelInstance }: VmTrigger
 const SHOW_VM_DEBUG = __DEV__;
 
 export default function RiveScreenImpl(): React.ReactElement {
-  const { riveFile } = useRiveFile(require('../../assets/rive/CharTreeGrowFIX.riv'));
+  const { riveFile } = useRiveFile(require('../../assets/rive/chartreegrowupdate18.riv'));
   const { setHybridRef, riveViewRef } = useRive();
   const { instance: viewModelInstance } = useViewModelInstance(riveViewRef);
 
@@ -89,7 +93,7 @@ export default function RiveScreenImpl(): React.ReactElement {
     viewModelInstance
   );
 
-  const { value: treeVmValue, error: treeVmError } = useRiveNumber('tree', viewModelInstance);
+  const { value: treeVmValue, error: treeVmError } = useRiveNumber(TREE_NUMBER_VM_PATH, viewModelInstance);
 
   const { value: textDirectionVm, error: textDirectionError } = useRiveBoolean(
     TEXT_DIRECTION_VM_PATH,
@@ -112,6 +116,9 @@ export default function RiveScreenImpl(): React.ReactElement {
   /** True saat user sedang mengedit field — cegah sync dari Rive menimpa ketikan / tombol OK. */
   const numberDraftDirtyRef = useRef(false);
 
+  const [treeDraft, setTreeDraft] = useState('');
+  const treeDraftDirtyRef = useRef(false);
+
   const [textSizeDraft, setTextSizeDraft] = useState('');
   const textSizeDraftDirtyRef = useRef(false);
 
@@ -123,6 +130,12 @@ export default function RiveScreenImpl(): React.ReactElement {
     if (riveNumberValue === undefined || riveNumberValue === null) return;
     setNumberDraft(String(riveNumberValue));
   }, [riveNumberValue]);
+
+  useEffect(() => {
+    if (treeDraftDirtyRef.current) return;
+    if (treeVmValue === undefined || treeVmValue === null) return;
+    setTreeDraft(String(treeVmValue));
+  }, [treeVmValue]);
 
   useEffect(() => {
     if (textSizeDraftDirtyRef.current) return;
@@ -151,6 +164,7 @@ export default function RiveScreenImpl(): React.ReactElement {
   useEffect(() => {
     if (viewModelInstance == null) {
       numberDraftDirtyRef.current = false;
+      treeDraftDirtyRef.current = false;
       textSizeDraftDirtyRef.current = false;
       textInputDraftDirtyRef.current = false;
     }
@@ -219,7 +233,7 @@ export default function RiveScreenImpl(): React.ReactElement {
       try {
         setSmNumberDebug({
           input: riveViewRef.getNumberInputValue(NUMBER_INPUT_VM_PATH),
-          tree: riveViewRef.getNumberInputValue('tree'),
+          tree: riveViewRef.getNumberInputValue(TREE_NUMBER_VM_PATH),
           error: undefined,
         });
       } catch (e) {
@@ -261,6 +275,35 @@ export default function RiveScreenImpl(): React.ReactElement {
     numberDraftDirtyRef.current = false;
     setNumberDraft(String(n));
   }, [numberDraft, viewModelInstance, riveViewRef]);
+
+  const commitTreeToRive = useCallback(() => {
+    const normalized = treeDraft.trim().replace(',', '.');
+    if (normalized === '') return;
+    const n = Number(normalized);
+    if (!Number.isFinite(n)) return;
+
+    let applied = false;
+    if (viewModelInstance) {
+      const prop = viewModelInstance.numberProperty(TREE_NUMBER_VM_PATH);
+      if (prop) {
+        if (typeof prop.set === 'function') {
+          prop.set(n);
+        } else {
+          prop.value = n;
+        }
+        applied = true;
+      }
+    }
+
+    if (!applied && riveViewRef) {
+      riveViewRef.setNumberInputValue(TREE_NUMBER_VM_PATH, n);
+    }
+
+    riveViewRef?.playIfNeeded();
+
+    treeDraftDirtyRef.current = false;
+    setTreeDraft(String(n));
+  }, [treeDraft, viewModelInstance, riveViewRef]);
 
   const commitTextSizeToRive = useCallback(() => {
     const normalized = textSizeDraft.trim().replace(',', '.');
@@ -328,7 +371,7 @@ export default function RiveScreenImpl(): React.ReactElement {
   const fmt = (v: unknown) => (v === undefined ? 'undefined' : v === null ? 'null' : String(v));
 
   const { width: winW, height: winH } = useWindowDimensions();
-  const riveStageHeight = Math.round(Math.min(winH * 0.52, Math.max(winW * 0.95, 280)));
+  const riveStageHeight = Math.round(Math.min(winH * 0.6, Math.max(winW * 0.95, 300)));
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -346,7 +389,7 @@ export default function RiveScreenImpl(): React.ReactElement {
               {...({ enableAutoBind: true } as Record<string, unknown>)}
               fit={Fit.Cover}
               alignment={Alignment.Center}
-              style={styles.rive}
+              style={[styles.rive, { transform: [{ scale: RIVE_VIEW_SCALE }] }]}
             />
           ) : (
             <View style={styles.rive} />
@@ -384,6 +427,43 @@ export default function RiveScreenImpl(): React.ReactElement {
             />
             <Pressable
               onPress={commitNumberToRive}
+              disabled={!vmReady}
+              style={({ pressed }) => [
+                styles.okButton,
+                !vmReady && styles.buttonDisabled,
+                pressed && vmReady && styles.buttonPressed,
+              ]}
+            >
+              <Text style={styles.okButtonLabel}>OK</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.numberRow}>
+          <Text style={styles.numberLabel}>{TREE_NUMBER_VM_PATH}</Text>
+          {treeVmError ? (
+            <Text style={styles.numberError}>
+              ViewModel: {treeVmError.message} — coba cek nama properti / tipe (number) di Rive.
+            </Text>
+          ) : null}
+          <View style={styles.numberInputRow}>
+            <TextInput
+              value={treeDraft}
+              onChangeText={(t) => {
+                treeDraftDirtyRef.current = true;
+                setTreeDraft(t);
+              }}
+              onSubmitEditing={commitTreeToRive}
+              editable={vmReady}
+              keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'decimal-pad'}
+              returnKeyType="done"
+              blurOnSubmit
+              placeholder="0"
+              placeholderTextColor="#64748b"
+              style={styles.numberInput}
+            />
+            <Pressable
+              onPress={commitTreeToRive}
               disabled={!vmReady}
               style={({ pressed }) => [
                 styles.okButton,
